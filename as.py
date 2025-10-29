@@ -358,3 +358,145 @@ try:
             print("Bot: Sorry, I encountered an error while generating.")
 except KeyboardInterrupt:
     print("\nExiting chat.")
+
+
+'''second code'''
+
+import kagglehub
+
+# Download latest version
+path = kagglehub.dataset_download("thedevastator/dailydialog-unlock-the-conversation-potential-in")
+
+print("Path to dataset files:", path)
+import os
+
+for file in os.listdir(path):
+    print(file)
+
+import pandas as pd
+
+data_path = "/kaggle/input/dailydialog-unlock-the-conversation-potential-in/train.csv"
+
+df = pd.read_csv(data_path)
+print(df.head())
+
+import os
+
+for root, dirs, files in os.walk("/root", topdown=True):
+    for name in files:
+        if name.endswith(".csv"):
+            print(os.path.join(root, name))
+
+!pip install -q kagglehub
+
+import kagglehub
+
+# Download DailyDialog dataset from Kaggle
+path = kagglehub.dataset_download("thedevastator/dailydialog-unlock-the-conversation-potential-in")
+print("✅ Dataset downloaded to:", path)
+
+import os
+print("📂 Files:", os.listdir(path))
+
+!pip install -q transformers datasets torch accelerate
+
+import pandas as pd
+from datasets import Dataset
+from transformers import AutoTokenizer, AutoModelForCausalLM, Trainer, TrainingArguments
+
+# ✅ Path to the dataset
+DATA_DIR = "/root/.cache/kagglehub/datasets/thedevastator/dailydialog-unlock-the-conversation-potential-in/versions/2"
+
+# --- Step 1: Load and combine datasets ---
+def dialog_csv_to_pairs(csv_path):
+    df = pd.read_csv(csv_path)
+    # The dataset has 'dialogue' column (list of utterances as string)
+    if 'dialog' in df.columns:
+        df['dialog'] = df['dialog'].astype(str)
+    return df
+
+train_df = dialog_csv_to_pairs(f"{DATA_DIR}/train.csv")
+valid_df = dialog_csv_to_pairs(f"{DATA_DIR}/validation.csv")
+
+print(f"✅ Train rows: {len(train_df)} | Valid rows: {len(valid_df)}")
+
+# --- Step 2: Convert to training-ready text format ---
+def format_conversation(dialogue_text):
+    turns = dialogue_text.split('__eou__')
+    turns = [t.strip() for t in turns if t.strip()]
+    formatted = ""
+    for i, turn in enumerate(turns):
+        speaker = "A" if i % 2 == 0 else "B"
+        formatted += f"{speaker}: {turn}\n"
+    return formatted.strip()
+
+train_texts = [format_conversation(x) for x in train_df['dialog'].values[:2000]]  # use subset for speed
+valid_texts = [format_conversation(x) for x in valid_df['dialog'].values[:500]]
+
+train_dataset = Dataset.from_dict({"text": train_texts})
+valid_dataset = Dataset.from_dict({"text": valid_texts})
+
+# --- Step 3: Tokenizer & model ---
+# Using a smaller model that is more likely to fit in Colab's free tier GPU memory
+model_name = "distilgpt2"
+tokenizer = AutoTokenizer.from_pretrained(model_name)
+tokenizer.pad_token = tokenizer.eos_token
+
+def tokenize(batch):
+    tokenized_inputs = tokenizer(batch["text"], truncation=True, padding="max_length", max_length=128) # Reduced max_length
+    tokenized_inputs["labels"] = tokenized_inputs["input_ids"].copy() # Add labels for training
+    return tokenized_inputs
+
+train_dataset = train_dataset.map(tokenize, batched=True)
+valid_dataset = valid_dataset.map(tokenize, batched=True)
+
+# --- Step 4: Load model ---
+model = AutoModelForCausalLM.from_pretrained(model_name)
+
+# --- Step 5: Training setup ---
+training_args = TrainingArguments(
+    output_dir="./tiny-dialmodel",
+    eval_strategy="epoch",
+    logging_dir="./logs",
+    learning_rate=2e-5,
+    per_device_train_batch_size=1, # Reduced batch size
+    per_device_eval_batch_size=1,  # Reduced batch size
+    gradient_accumulation_steps=2, # Added gradient accumulation
+    num_train_epochs=1,   # can increase later
+    save_total_limit=1,
+    fp16=True,
+    push_to_hub=False
+)
+
+trainer = Trainer(
+    model=model,
+    args=training_args,
+    train_dataset=train_dataset,
+    eval_dataset=valid_dataset,
+)
+
+# --- Step 6: Train ---
+trainer.train()
+
+# --- Step 7: Test generation ---
+prompt = "A: Hello! How was your day?\nB:"
+inputs = tokenizer(prompt, return_tensors="pt")
+outputs = model.generate(**inputs, max_length=100, do_sample=True, top_p=0.9, temperature=0.8)
+print("\n🗣️ Model reply:\n", tokenizer.decode(outputs[0], skip_special_tokens=True))
+
+
+while (True):
+  # --- Step 8: Test generation ---
+  prompt = input('A: ') # You can change this prompt
+  inputs = tokenizer(prompt, return_tensors="pt").to(model.device) # Move inputs to the same device as the model
+
+  # Generate text
+  outputs = model.generate(
+      **inputs,
+      max_length=100,  # Adjust as needed
+      num_return_sequences=1,
+      no_repeat_ngram_size=2,
+      # Removed do_sample, top_k, top_p, temperature to avoid TypeError
+  )
+
+  print("\n🗣️ Model reply:\n", tokenizer.decode(outputs[0], skip_special_tokens=True))
